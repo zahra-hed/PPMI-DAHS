@@ -15,7 +15,7 @@
 
 library(dplyr)
 
-setwd("D:/Masters/thesis/code/PPMI_DAHS/dataset/generated_data")
+setwd("D:/Masters/thesis/code/PPMI_DAHS/dataset/generated_data/folder")
 
 #read csv
 med_df <- read.csv('med_df.csv')

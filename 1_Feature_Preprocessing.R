@@ -130,9 +130,7 @@ for (i in nrow(main_df):2){
 
 
 #Keep only the records that have a initial ...
-#HNY stage of 2 & more than 7 year time span
-
-##then why is it at least 5 distinct years??
+#HNY stage of 2 & more than 5 year time span
 
 main_list <- list()
 count <- 1
@@ -148,7 +146,7 @@ for (i in 1:nrow(patients)){
 }
 
 
-#update the dataframe & patients dataframe
+#update the main dataframe & patients dataframe
 main_df <- main_list[[1]]
 for(i in 2:length(main_list)){
   main_df <- rbind(main_df, main_list[[i]])
@@ -165,6 +163,6 @@ patients <- patients %>% filter(PATNO %in% unlist(distinct(main_df["PATNO"])))
 # export the final dataframe
 #
 
-setwd("D:/Masters/thesis/code/PPMI_DAHS/dataset/generated_data")
+setwd("D:/Masters/thesis/code/PPMI_DAHS/generated_data/feature_preprocessing")
 write.csv(main_df, file = "main_df.csv")
 write.csv(patients, file = "patients.csv")

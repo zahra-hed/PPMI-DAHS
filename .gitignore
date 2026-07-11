@@ -1,0 +1,8 @@
+# IDE and editor configurations
+.vscode/
+
+# Python virtual environment
+.venv/
+
+# Jupyter notebook checkpoints
+.ipynb_checkpoints/

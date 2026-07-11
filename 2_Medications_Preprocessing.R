@@ -26,8 +26,8 @@ setwd("D:/Masters/thesis/code/PPMI_DAHS/dataset")
 
 #read csv
 medication <- read.csv('medication/LEDD_Concomitant_Medication_Log_23Jul2025.csv')
-main_df <- read.csv('generated_data/main_df.csv')
-patients <- read.csv('generated_data/patients.csv')
+main_df <- read.csv('generated_data/folder/main_df.csv')
+patients <- read.csv('generated_data/folder/patients.csv')
 
 #Possible ways of referring each medication types
 levodopa <- c("LEVOD", "Levodopa", "Madopar", "MADOPAR", "Sinemet", "SINEMET", "Duodopa", "DUODOPA", "CARBIDOPA", "SINEMENT",
@@ -55,6 +55,8 @@ dopamine_agonists <- c("PRAMIPEXOLE","Pramipexole","Ropin","ROPIN","Mirapexin", 
 
 medication[c('med','S_Y','S_M','E_Y','E_M')] <- c(0)
 medication$STOPDT[which(medication$STOPDT == "")] <- "07/2023"
+
+
 
 for (i in 1:nrow(medication)){
 
@@ -190,6 +192,6 @@ for(i in 1:nrow(patients)){
 #export dataframe
 #
 
-setwd("D:/Masters/thesis/code/PPMI_DAHS/dataset/generated_data")
+setwd("D:/Masters/thesis/code/PPMI_DAHS/dataset/generated_data/folder")
 write.csv(med_df, file = "med_df.csv")
 
