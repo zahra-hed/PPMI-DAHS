@@ -118,18 +118,46 @@ def calculate_transition_probabilities(data, num_states=4, num_actions=3):
     """
     Estimate transition probabilities P[action, state, next_state] from data.
     """
-    P = np.zeros((num_actions, num_states, num_states))
+    # P = np.zeros((num_actions, num_states, num_states))
 
-    for a in range(num_actions):
-        for s in range(num_states):
-            for s_ in range(num_states - 1):  # Last state is absorbing
-                criteria = ((data['cluster'] == s) & (data['action'] == a))
-                criteria_next = criteria & (data['cluster_n'] == s_)
-                P[a, s, s_] = criteria_next.sum() / criteria.sum() if criteria.sum() > 0 else 0
+    # for a in range(num_actions):
+    #     for s in range(num_states):
+    #         for s_ in range(num_states - 1):  # Last state is absorbing
+    #             criteria = ((data['cluster'] == s) & (data['action'] == a))
+    #             criteria_next = criteria & (data['cluster_n'] == s_)
+    #             P[a, s, s_] = criteria_next.sum() / criteria.sum() if criteria.sum() > 0 else 0
 
-            # Probability of staying in absorbing state
-            P[a, s, num_states - 1] = 1 - sum(P[a, s, :num_states - 1])
+    #         # Probability of staying in absorbing state
+    #         P[a, s, num_states - 1] = 1 - sum(P[a, s, :num_states - 1])
 
+    P = np.array([
+        # Action 0: Maintain
+        [
+            [0.427, 0.195, 0.228, 0.150],  # FS
+            [0.265, 0.282, 0.235, 0.218],  # WS
+            [0.277, 0.190, 0.381, 0.153],  # MS
+            [0.240, 0.221, 0.210, 0.330]   # DS
+        ],
+
+        # Action 1: Subtle increase
+        [
+            [0.414, 0.190, 0.220, 0.176],  # FS
+            [0.277, 0.256, 0.267, 0.200],  # WS
+            [0.281, 0.177, 0.341, 0.201],  # MS
+            [0.234, 0.264, 0.178, 0.325]   # DS
+        ],
+
+        # Action 2: Increase
+        [
+            [0.485, 0.222, 0.170, 0.123],  # FS
+            [0.199, 0.371, 0.172, 0.258],  # WS
+            [0.335, 0.184, 0.303, 0.178],  # MS
+            [0.260, 0.183, 0.154, 0.404]   # DS
+        ]
+    ])
+
+    P = P / P.sum(axis=2, keepdims=True)
+    
     return P
 
 
@@ -161,19 +189,19 @@ def run_mdp_models(P, reward_params):
         max_iter=200
     )
 
-    mdp_model_p = mdptoolbox.mdp.PolicyIteration(
-        P,
-        R_p,
-        discount=0.9,
-        max_iter=200
-    )
+    # mdp_model_p = mdptoolbox.mdp.PolicyIteration(
+    #     P,
+    #     R_p,
+    #     discount=0.99,
+    #     max_iter=200
+    # )
 
     mdp_model_r.run()
-    mdp_model_p.run()
+    # mdp_model_p.run()
 
     return {
             "r": mdp_model_r.policy,
-            "p": mdp_model_p.policy
+            # "p": mdp_model_p.policy
             }
         
 
@@ -375,20 +403,20 @@ def run_q_learning_models(data, reward_params, num_states=4, num_actions=3,
                             num_states=num_states, num_actions=num_actions,
                             gamma=gamma, alpha_lr=alpha_lr, n_epochs=n_epochs, seed=seed,
                             tol=tol, patience=patience, decay_lr=decay_lr, verbose=verbose)
-    fit_p = fit_q_learning(data, reward_params, mode="penalty",
-                            num_states=num_states, num_actions=num_actions,
-                            gamma=gamma, alpha_lr=alpha_lr, n_epochs=n_epochs, seed=seed,
-                            tol=tol, patience=patience, decay_lr=decay_lr, verbose=verbose)
+    # fit_p = fit_q_learning(data, reward_params, mode="penalty",
+                            # num_states=num_states, num_actions=num_actions,
+                            # gamma=gamma, alpha_lr=alpha_lr, n_epochs=n_epochs, seed=seed,
+                            # tol=tol, patience=patience, decay_lr=decay_lr, verbose=verbose)
 
     return {
         "r": fit_r["policy"],
-        "p": fit_p["policy"],
+        # "p": fit_p["policy"],
         "Q_r": fit_r["Q"],
-        "Q_p": fit_p["Q"],
+        # "Q_p": fit_p["Q"],
         "epochs_r": fit_r["n_epochs_run"],
-        "epochs_p": fit_p["n_epochs_run"],
+        # "epochs_p": fit_p["n_epochs_run"],
         "converged_r": fit_r["converged"],
-        "converged_p": fit_p["converged"],
+        # "converged_p": fit_p["converged"],
     }
 
 
@@ -683,10 +711,10 @@ def simulate_patient_traj(pat_data, policies, P_all, tests, num_states=4, num_ac
     }
 
     sum_ledd["real"][0] = pat_data["LEDD"].sum()
-    sum_ledd["real"][1] = pat_data["LEDD"].sum()
+    # sum_ledd["real"][1] = pat_data["LEDD"].sum()
 
     sum_ledd["const"][0] = init_ledd * pat_data_len
-    sum_ledd["const"][1] = init_ledd * pat_data_len
+    # sum_ledd["const"][1] = init_ledd * pat_data_len
 
     current_ledd = {
         "policy_iteration": [init_ledd, init_ledd],
@@ -701,25 +729,29 @@ def simulate_patient_traj(pat_data, policies, P_all, tests, num_states=4, num_ac
     for t in tests:
         if state[0] == 0:
             rewards[t][0] += 1
-        elif state[1] == 3:
-            rewards[t][1] -= 1 
+        # elif state[1] == 3:
+        #     rewards[t][1] -= 1 
 
         for i in range(pat_data_len - 1):
 
             actions = {
-                "policy_iteration": [policies['r'][int(state[0])], policies['p'][int(state[1])]],
+                "policy_iteration": [policies['r'][int(state[0])],
+                #  policies['p'][int(state[1])]
+                 ],
                 "const": [initial_action, initial_action],
                 "real": [pat_data['action'].iloc[i], pat_data['action'].iloc[i]],
                 "random": [random.choice(range(num_actions)), random.choice(range(num_actions))],
             }
 
             if q_policies is not None:
-                actions["qlearning"] = [q_policies['r'][int(state[0])], q_policies['p'][int(state[1])]]
+                actions["qlearning"] = [q_policies['r'][int(state[0])],
+                #  q_policies['p'][int(state[1])]
+                 ]
 
-            for k in range(2):
+            for k in range(1):
                 if actions[t][k] == 0:
                     if t != 'real' and t != 'const':
-                        current_ledd[t][k] -= 55                                            
+                        current_ledd[t][k] -= 28                                            
 
                 elif actions[t][k] == 1:
                     rewards[t][k] -= 0.02
@@ -729,7 +761,7 @@ def simulate_patient_traj(pat_data, policies, P_all, tests, num_states=4, num_ac
                 elif actions[t][k] == 2:
                     rewards[t][k] -= 0.05
                     if t != 'real' and t != 'const':
-                        current_ledd[t][k] += 169
+                        current_ledd[t][k] += 183
                 
                 if t != 'real' and t != 'const':
                     sum_ledd[t][k] += current_ledd[t][k]
@@ -738,18 +770,18 @@ def simulate_patient_traj(pat_data, policies, P_all, tests, num_states=4, num_ac
             if t != 'real':
                 state = [
                     random.choices(range(num_states), weights=P_all[int(actions[t][0]), int(state[0]), :])[0],
-                    random.choices(range(num_states), weights=P_all[int(actions[t][1]), int(state[1]), :])[0]
+                    # random.choices(range(num_states), weights=P_all[int(actions[t][1]), int(state[1]), :])[0]
                 ]
             else:
                 state = [
                     pat_data['cluster_n'].iloc[i],
-                    pat_data['cluster_n'].iloc[i]
+                    # pat_data['cluster_n'].iloc[i]
                 ]
 
             if state[0] == 0:
                 rewards[t][0] += 1
-            if state[1] == 3:
-                rewards[t][1] -= 1
+            # if state[1] == 3:
+            #     rewards[t][1] -= 1
 
     return [rewards, sum_ledd]
 
@@ -893,12 +925,12 @@ def validate_model(ts_df, subsets, P_all, num_states, num_actions, n_folds, rewa
                 q_policies=q_policies)
 
             for t in tests:
-                for k in range(2):
+                for k in range(1):
                     all_pats_rewards[t][k].append(patient_rewards[t][k] / len(pat_data))
                     all_pats_ledd[t][k].append(patient_ledd[t][k] / len(pat_data))            
 
         for t in tests:
-            for k in range(2):
+            for k in range(1):
                 run_rewards[t][k].append(np.mean(all_pats_rewards[t][k]))
                 run_ledd[t][k].append(np.mean(all_pats_ledd[t][k]))
     
@@ -928,14 +960,16 @@ def run_multiple_validations(ts_df, P_all, num_states, num_actions, n_folds, n_r
             ts_df, subsets, P_all, num_states, num_actions, n_folds, reward_params, tests,
             q_kwargs=q_kwargs)
 
-        for metric in ["reward", "penalty"]:
-            idx = 0 if metric == "reward" else 1
-            for policy in tests:
-                mean_run_reward = np.mean(run_rewards[policy][idx])
-                all_runs_rewards[policy][metric].append(mean_run_reward)
+        # for metric in ["reward", "penalty"]:
+        #     idx = 0 if metric == "reward" else 1
 
-                mean_run_ledd = np.mean(run_ledd[policy][idx])
-                all_runs_ledd[policy][metric].append(mean_run_ledd)
+        idx = 0
+        for policy in tests:
+            mean_run_reward = np.mean(run_rewards[policy][idx])
+            all_runs_rewards[policy]['reward'].append(mean_run_reward)
+
+            mean_run_ledd = np.mean(run_ledd[policy][idx])
+            all_runs_ledd[policy]['reward'].append(mean_run_ledd)
 
     return [all_runs_rewards, all_runs_ledd]
 
@@ -963,24 +997,24 @@ def analyze_results(all_runs_rewards, all_runs_ledd, n_runs):
         print(f"\n{data_name}")
         print("=" * 80)
 
-        for metric in ["reward", "penalty"]:
-            print(f"\n{metric.upper()}")
-            print("-" * 80)
-            print(f"{'Policy':<15} {'Mean':<12} {'Std':<12} {'Min':<12} {'Max':<12} {'95% CI'}")
-            print("-" * 80)
+        # for metric in ["reward", "penalty"]:
+        #     print(f"\n{metric.upper()}")
+        print("-" * 80)
+        print(f"{'Policy':<15} {'Mean':<12} {'Std':<12} {'Min':<12} {'Max':<12} {'95% CI'}")
+        print("-" * 80)
 
-            for policy in data_dict.keys():
-                values = data_dict[policy][metric]
-                mean_val = np.mean(values)
-                std_val = np.std(values)
-                min_val = np.min(values)
-                max_val = np.max(values)
-                ci_95 = 1.96 * std_val / np.sqrt(n_runs)
+        for policy in data_dict.keys():
+            values = data_dict[policy]['reward']
+            mean_val = np.mean(values)
+            std_val = np.std(values)
+            min_val = np.min(values)
+            max_val = np.max(values)
+            ci_95 = 1.96 * std_val / np.sqrt(n_runs)
 
-                print(f"{policy:<15} {mean_val:.4f}     {std_val:.4f}     "
-                      f"{min_val:.4f}     {max_val:.4f}     "
-                      f"[{mean_val - ci_95:.4f}, {mean_val + ci_95:.4f}]")
-        print("\n")
+            print(f"{policy:<15} {mean_val:.4f}     {std_val:.4f}     "
+                    f"{min_val:.4f}     {max_val:.4f}     "
+                    f"[{mean_val - ci_95:.4f}, {mean_val + ci_95:.4f}]")
+    print("\n")
 
     print("=" * 80)
 
@@ -1208,11 +1242,11 @@ def plot_results_across_runs(all_runs_rewards, all_runs_ledd, n_runs):
     axes[0, 0].set_ylabel('Mean Reward')
     axes[0, 0].grid(True, alpha=0.3)
 
-    penalty_data = [all_runs_rewards[p]["penalty"] for p in policies]
-    axes[0, 1].boxplot(penalty_data, tick_labels=policies)
-    axes[0, 1].set_title(f'MDP Penalty Across {n_runs} Runs')
-    axes[0, 1].set_ylabel('Mean Penalty')
-    axes[0, 1].grid(True, alpha=0.3)
+    # penalty_data = [all_runs_rewards[p]["penalty"] for p in policies]
+    # axes[0, 1].boxplot(penalty_data, tick_labels=policies)
+    # axes[0, 1].set_title(f'MDP Penalty Across {n_runs} Runs')
+    # axes[0, 1].set_ylabel('Mean Penalty')
+    # axes[0, 1].grid(True, alpha=0.3)
 
     ledd_reward_data = [all_runs_ledd[p]["reward"] for p in policies]
     axes[1, 0].boxplot(ledd_reward_data, tick_labels=policies)
@@ -1220,11 +1254,11 @@ def plot_results_across_runs(all_runs_rewards, all_runs_ledd, n_runs):
     axes[1, 0].set_ylabel('Mean LEDD Reward')
     axes[1, 0].grid(True, alpha=0.3)
 
-    ledd_penalty_data = [all_runs_ledd[p]["penalty"] for p in policies]
-    axes[1, 1].boxplot(ledd_penalty_data, tick_labels=policies)
-    axes[1, 1].set_title(f'LEDD Penalty Across {n_runs} Runs')
-    axes[1, 1].set_ylabel('Mean LEDD Penalty')
-    axes[1, 1].grid(True, alpha=0.3)
+    # ledd_penalty_data = [all_runs_ledd[p]["penalty"] for p in policies]
+    # axes[1, 1].boxplot(ledd_penalty_data, tick_labels=policies)
+    # axes[1, 1].set_title(f'LEDD Penalty Across {n_runs} Runs')
+    # axes[1, 1].set_ylabel('Mean LEDD Penalty')
+    # axes[1, 1].grid(True, alpha=0.3)
 
     plt.tight_layout()
     plt.show()
