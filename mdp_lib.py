@@ -118,43 +118,17 @@ def calculate_transition_probabilities(data, num_states=4, num_actions=3):
     """
     Estimate transition probabilities P[action, state, next_state] from data.
     """
-    # P = np.zeros((num_actions, num_states, num_states))
+    P = np.zeros((num_actions, num_states, num_states))
 
-    # for a in range(num_actions):
-    #     for s in range(num_states):
-    #         for s_ in range(num_states - 1):  # Last state is absorbing
-    #             criteria = ((data['cluster'] == s) & (data['action'] == a))
-    #             criteria_next = criteria & (data['cluster_n'] == s_)
-    #             P[a, s, s_] = criteria_next.sum() / criteria.sum() if criteria.sum() > 0 else 0
+    for a in range(num_actions):
+        for s in range(num_states):
+            for s_ in range(num_states - 1):  # Last state is absorbing
+                criteria = ((data['cluster'] == s) & (data['action'] == a))
+                criteria_next = criteria & (data['cluster_n'] == s_)
+                P[a, s, s_] = criteria_next.sum() / criteria.sum() if criteria.sum() > 0 else 0
 
-    #         # Probability of staying in absorbing state
-    #         P[a, s, num_states - 1] = 1 - sum(P[a, s, :num_states - 1])
-
-    P = np.array([
-        # Action 0: Maintain
-        [
-            [0.427, 0.195, 0.228, 0.150],  # FS
-            [0.265, 0.282, 0.235, 0.218],  # WS
-            [0.277, 0.190, 0.381, 0.153],  # MS
-            [0.240, 0.221, 0.210, 0.330]   # DS
-        ],
-
-        # Action 1: Subtle increase
-        [
-            [0.414, 0.190, 0.220, 0.176],  # FS
-            [0.277, 0.256, 0.267, 0.200],  # WS
-            [0.281, 0.177, 0.341, 0.201],  # MS
-            [0.234, 0.264, 0.178, 0.325]   # DS
-        ],
-
-        # Action 2: Increase
-        [
-            [0.485, 0.222, 0.170, 0.123],  # FS
-            [0.199, 0.371, 0.172, 0.258],  # WS
-            [0.335, 0.184, 0.303, 0.178],  # MS
-            [0.260, 0.183, 0.154, 0.404]   # DS
-        ]
-    ])
+            # Probability of staying in absorbing state
+            P[a, s, num_states - 1] = 1 - sum(P[a, s, :num_states - 1])
 
     P = P / P.sum(axis=2, keepdims=True)
     
@@ -185,7 +159,7 @@ def run_mdp_models(P, reward_params):
     mdp_model_r = mdptoolbox.mdp.PolicyIteration(
         P,
         R_r,
-        discount=0.9,
+        discount=0.99,
         max_iter=200
     )
 
@@ -202,12 +176,11 @@ def run_mdp_models(P, reward_params):
     return {
             "r": mdp_model_r.policy,
             # "p": mdp_model_p.policy
-            }
-        
+            }       
 
 def fit_q_learning(data, reward_params, mode="reward", num_states=4, num_actions=3,
-                    gamma=0.99, alpha_lr=0.1, n_epochs=200, seed=None,
-                    tol=1e-3, patience=5, decay_lr=True, verbose=False):
+                    gamma=0.9, alpha_lr=0.1, n_epochs=200, seed=None,
+                    tol=1e-3, patience=5, decay_lr=True, verbose=False, verbose_every=10):
     """
     Offline (batch) Q-learning trained on logged transitions, with
     convergence-based early stopping.
@@ -325,6 +298,11 @@ def fit_q_learning(data, reward_params, mode="reward", num_states=4, num_actions
 
     Q = np.zeros((num_states, num_actions))
 
+    if verbose:
+        print(f"[fit_q_learning:{mode}] {len(transitions)} transitions, "
+                f"gamma={gamma}, alpha_lr={alpha_lr}, tol={tol:.1e}, "
+                f"patience={patience}, decay_lr={decay_lr}")
+
     if len(transitions) == 0:
         # No data to learn from; fall back to an all-zero Q-table /
         # arbitrary (action 0) policy, consistent with how the MDP
@@ -352,7 +330,7 @@ def fit_q_learning(data, reward_params, mode="reward", num_states=4, num_actions
     for epoch in range(n_epochs):
         Q_before = Q.copy()
 
-        step_size = alpha_lr / (1.0 + epoch) if decay_lr else alpha_lr
+        step_size = alpha_lr / (1 + epoch * 0.2) if decay_lr else alpha_lr
 
         order = transitions[:]
         rng.shuffle(order)
@@ -362,32 +340,47 @@ def fit_q_learning(data, reward_params, mode="reward", num_states=4, num_actions
             td_target = r + gamma * best_next
             Q[s, a] += step_size * (td_target - Q[s, a])
 
-        abs_delta = float(np.max(np.abs(Q - Q_before)))
-        q_scale = max(1.0, float(np.max(np.abs(Q))))
-        rel_delta = abs_delta / q_scale
-        deltas.append(rel_delta)
+        delta = float(np.max(np.abs(Q - Q_before)))
+        # q_scale = max(1.0, float(np.max(np.abs(Q))))
+        # rel_delta = abs_delta / q_scale
+        deltas.append(delta)
         epoch_ran = epoch + 1
 
-        if rel_delta < tol:
+        if verbose and (epoch_ran == 1 or epoch_ran % verbose_every == 0):
+            cur_policy = tuple(int(np.argmax(Q[s, :])) for s in range(num_states))
+            print(f"[fit_q_learning:{mode}] epoch {epoch_ran:>4}/{n_epochs} "
+                    f"step={step_size:.4f} delta={delta:.2e} "
+                    f"quiet={quiet_streak}/{patience} policy={cur_policy}")
+
+        if delta < tol:
             quiet_streak += 1
             if quiet_streak >= patience:
                 converged = True
                 if verbose:
                     print(f"[fit_q_learning:{mode}] converged after {epoch_ran} "
-                          f"epochs (rel_delta={rel_delta:.2e} < tol={tol:.2e})")
+                          f"epochs (delta={delta:.2e} < tol={tol:.2e})")
                 break
         else:
             quiet_streak = 0
 
     policy = tuple(int(np.argmax(Q[s, :])) for s in range(num_states))
 
+    if verbose:
+        status = "converged" if converged else "did NOT converge (hit n_epochs)"
+        print(f"[fit_q_learning:{mode}] {status} after {epoch_ran} epochs, "
+              f"final delta={deltas[-1]:.2e}, policy={policy}")
+        print(f"[fit_q_learning:{mode}] Q-table:\n{np.round(Q, 4)}")
+
+        sorted_q = np.sort(Q, axis=1)
+        action_gaps = sorted_q[:, -1] - sorted_q[:, -2]
+        print(f"[fit_q_learning:{mode}] Action gaps:\n{np.round(action_gaps, 4)}")
+
     return {"Q": Q, "policy": policy,
             "n_epochs_run": epoch_ran, "converged": converged, "deltas": deltas}
 
-
 def run_q_learning_models(data, reward_params, num_states=4, num_actions=3,
                            gamma=0.99, alpha_lr=0.1, n_epochs=200, seed=None,
-                           tol=1e-3, patience=5, decay_lr=True, verbose=False):
+                           tol=1e-3, patience=5, decay_lr=True, verbose=False, verbose_every=10):
     """
     Convenience wrapper mirroring run_mdp_models(): fits offline Q-learning
     for both the "reward" and "penalty" objectives on the same logged data,
@@ -418,126 +411,6 @@ def run_q_learning_models(data, reward_params, num_states=4, num_actions=3,
         "converged_r": fit_r["converged"],
         # "converged_p": fit_p["converged"],
     }
-
-
-def check_q_learning_seed_sensitivity(data, reward_params, num_states=4, num_actions=3,
-                                       n_seeds=20, seeds=None, gamma=0.99, alpha_lr=0.1,
-                                       n_epochs=200, tol=1e-3, patience=5, decay_lr=True,
-                                       verbose=False):
-    """
-    Assess how sensitive the greedy Q-learning policy is to the random seed
-    used for shuffling transitions during training.
-
-    Refits offline Q-learning (both reward- and penalty-shaped) from
-    scratch under `n_seeds` different seeds on the SAME data, and reports,
-    per state, how often each action was picked as the greedy action.
-    A state where one action wins under every seed is a robust pick; a
-    state that splits across two or more actions indicates the policy is
-    sensitive to training noise there (e.g. because the underlying
-    Q-values for that state are nearly tied, as can happen when the
-    transition dynamics barely differ by action).
-
-    Parameters
-    ----------
-    data : pd.DataFrame
-        Logged transitions to train on (e.g. the full ts_df or a training
-        fold), same schema as fit_q_learning.
-    reward_params : tuple(float, float)
-        (a, b) medication-cost penalty weights, as elsewhere.
-    n_seeds : int
-        Number of distinct seeds to try. Ignored if `seeds` is given.
-    seeds : list[int] or None
-        Explicit list of seeds to use instead of range(n_seeds).
-    gamma, alpha_lr, n_epochs, tol, patience, decay_lr : see fit_q_learning.
-    verbose : bool
-        If True, prints the per-seed policy as it's computed.
-
-    Returns
-    -------
-    dict with keys:
-        "policies_r" : list of policy tuples, one per seed (reward-shaped)
-        "policies_p" : list of policy tuples, one per seed (penalty-shaped)
-        "action_counts_r" : dict {state: {action: count}} across seeds (reward-shaped)
-        "action_counts_p" : dict {state: {action: count}} across seeds (penalty-shaped)
-        "stability_r" : dict {state: winning_action_fraction} - the fraction of
-                        seeds that agreed on the most common action (1.0 = fully
-                        stable, lower = more seed-sensitive) (reward-shaped)
-        "stability_p" : same, penalty-shaped
-        "n_seeds" : int, number of seeds actually used
-    """
-    seed_list = list(seeds) if seeds is not None else list(range(n_seeds))
-
-    policies_r, policies_p = [], []
-
-    for sd in seed_list:
-        fit_r = fit_q_learning(data, reward_params, mode="reward",
-                                num_states=num_states, num_actions=num_actions,
-                                gamma=gamma, alpha_lr=alpha_lr, n_epochs=n_epochs, seed=sd,
-                                tol=tol, patience=patience, decay_lr=decay_lr)
-        fit_p = fit_q_learning(data, reward_params, mode="penalty",
-                                num_states=num_states, num_actions=num_actions,
-                                gamma=gamma, alpha_lr=alpha_lr, n_epochs=n_epochs, seed=sd,
-                                tol=tol, patience=patience, decay_lr=decay_lr)
-
-        policies_r.append(fit_r["policy"])
-        policies_p.append(fit_p["policy"])
-
-        if verbose:
-            print(f"seed={sd}: reward-shaped={fit_r['policy']}  penalty-shaped={fit_p['policy']}")
-
-    def summarize(policies):
-        action_counts = {s: {a: 0 for a in range(num_actions)} for s in range(num_states)}
-        for policy in policies:
-            for s, a in enumerate(policy):
-                action_counts[s][a] += 1
-
-        stability = {}
-        n = len(policies)
-        for s in range(num_states):
-            top_count = max(action_counts[s].values())
-            stability[s] = top_count / n if n > 0 else 0.0
-
-        return action_counts, stability
-
-    action_counts_r, stability_r = summarize(policies_r)
-    action_counts_p, stability_p = summarize(policies_p)
-
-    return {
-        "policies_r": policies_r,
-        "policies_p": policies_p,
-        "action_counts_r": action_counts_r,
-        "action_counts_p": action_counts_p,
-        "stability_r": stability_r,
-        "stability_p": stability_p,
-        "n_seeds": len(seed_list),
-    }
-
-
-def print_seed_sensitivity_report(sensitivity_result, num_states=4):
-    """
-    Pretty-print the output of check_q_learning_seed_sensitivity as a
-    per-state breakdown of how often each action won, for both the
-    reward-shaped and penalty-shaped objectives.
-    """
-    n_seeds = sensitivity_result["n_seeds"]
-
-    for label, counts_key, stability_key in [
-        ("REWARD-SHAPED", "action_counts_r", "stability_r"),
-        ("PENALTY-SHAPED", "action_counts_p", "stability_p"),
-    ]:
-        print(f"\n{label} (across {n_seeds} seeds)")
-        print("-" * 60)
-        print(f"{'State':<8}{'Action counts':<30}{'Stability':<12}{'Verdict'}")
-        print("-" * 60)
-
-        counts = sensitivity_result[counts_key]
-        stability = sensitivity_result[stability_key]
-
-        for s in range(num_states):
-            counts_str = ", ".join(f"a{a}={c}" for a, c in counts[s].items())
-            stab = stability[s]
-            verdict = "stable" if stab == 1.0 else ("mostly stable" if stab >= 0.75 else "seed-sensitive")
-            print(f"{s:<8}{counts_str:<30}{stab:<12.2f}{verdict}")
 
 
 def grid_search_q_learning_hparams(data, reward_params, num_states=4, num_actions=3,
@@ -604,26 +477,19 @@ def grid_search_q_learning_hparams(data, reward_params, num_states=4, num_action
             # directly (rather than check_q_learning_seed_sensitivity) so
             # we can also collect epoch/convergence diagnostics per seed,
             # which check_q_learning_seed_sensitivity doesn't expose.
-            epochs_r, epochs_p = [], []
-            converged_r, converged_p = [], []
-            policies_r, policies_p = [], []
+            epochs_r = []
+            converged_r = []
+            policies_r = []
 
             for sd in range(n_seeds):
                 fit_r = fit_q_learning(data, reward_params, mode="reward",
                                         num_states=num_states, num_actions=num_actions,
                                         gamma=gamma, alpha_lr=alpha_lr, n_epochs=n_epochs,
                                         seed=sd, tol=tol, patience=patience, decay_lr=decay_lr)
-                fit_p = fit_q_learning(data, reward_params, mode="penalty",
-                                        num_states=num_states, num_actions=num_actions,
-                                        gamma=gamma, alpha_lr=alpha_lr, n_epochs=n_epochs,
-                                        seed=sd, tol=tol, patience=patience, decay_lr=decay_lr)
 
                 epochs_r.append(fit_r["n_epochs_run"])
-                epochs_p.append(fit_p["n_epochs_run"])
                 converged_r.append(fit_r["converged"])
-                converged_p.append(fit_p["converged"])
                 policies_r.append(fit_r["policy"])
-                policies_p.append(fit_p["policy"])
 
             def mean_stability(policies):
                 counts = {s: {a: 0 for a in range(num_actions)} for s in range(num_states)}
@@ -638,23 +504,20 @@ def grid_search_q_learning_hparams(data, reward_params, num_states=4, num_action
                 "alpha_lr": alpha_lr,
                 "tol": tol,
                 "mean_epochs_r": float(np.mean(epochs_r)),
-                "mean_epochs_p": float(np.mean(epochs_p)),
                 "converged_frac_r": float(np.mean(converged_r)),
-                "converged_frac_p": float(np.mean(converged_p)),
                 "mean_stability_r": mean_stability(policies_r),
-                "mean_stability_p": mean_stability(policies_p),
             }
             rows.append(row)
 
             if verbose:
                 print(f"alpha_lr={alpha_lr:<6} tol={tol:<8.0e} "
-                      f"epochs(r/p)={row['mean_epochs_r']:.0f}/{row['mean_epochs_p']:.0f} "
-                      f"converged(r/p)={row['converged_frac_r']:.2f}/{row['converged_frac_p']:.2f} "
-                      f"stability(r/p)={row['mean_stability_r']:.2f}/{row['mean_stability_p']:.2f}")
+                      f"epochs(r)={row['mean_epochs_r']:.0f} "
+                      f"converged(r)={row['converged_frac_r']:.2f} "
+                      f"stability(r)={row['mean_stability_r']:.2f}")
 
     results_df = pd.DataFrame(rows)
-    results_df["_total_stability"] = results_df["mean_stability_r"] + results_df["mean_stability_p"]
-    results_df["_total_epochs"] = results_df["mean_epochs_r"] + results_df["mean_epochs_p"]
+    results_df["_total_stability"] = results_df["mean_stability_r"] 
+    results_df["_total_epochs"] = results_df["mean_epochs_r"] 
     results_df = results_df.sort_values(
         by=["_total_stability", "_total_epochs"], ascending=[False, True]
     ).drop(columns=["_total_stability", "_total_epochs"]).reset_index(drop=True)
@@ -670,7 +533,7 @@ def simulate_patient_traj(pat_data, policies, P_all, tests, num_states=4, num_ac
                            q_policies=None):
     """
     Simulate a single patient's trajectory under several policies
-    ("policy_iteration", "const", "random", "real", "qlearning") and accumulate
+    ("policy_iteration (PI)", "const", "random", "real", "qlearning") and accumulate
     simple +1/-1 rewards plus LEDD dosage totals.
 
     Parameters
@@ -679,12 +542,12 @@ def simulate_patient_traj(pat_data, policies, P_all, tests, num_states=4, num_ac
         Rows for a single patient, in chronological order.
     policies : dict
         Output of run_mdp_models (keys "r" and "p"). Used for the
-        "policy_iteration" test.
+        "policy_iteration (PI)" test.
     P_all : np.ndarray
         Transition probability matrix used to sample synthetic transitions.
     tests : list[str]
         Which policy types to simulate, e.g.
-        ["policy_iteration", "const", "random", "real", "qlearning"].
+        ["policy_iteration (PI)", "const", "random", "real", "qlearning"].
     q_policies : dict or None
         Output of run_q_learning_models (keys "r" and "p"). Required if
         "qlearning" is included in `tests`.
@@ -695,7 +558,7 @@ def simulate_patient_traj(pat_data, policies, P_all, tests, num_states=4, num_ac
     init_ledd = pat_data['LEDD'].iloc[0]
 
     rewards = {
-        "policy_iteration": [0, 0],
+        "PI": [0, 0],
         "const": [0, 0],
         "random": [0, 0],
         "real": [0, 0],
@@ -703,7 +566,7 @@ def simulate_patient_traj(pat_data, policies, P_all, tests, num_states=4, num_ac
     }
 
     sum_ledd = {
-        "policy_iteration": [init_ledd, init_ledd],
+        "PI": [init_ledd, init_ledd],
         "const": [init_ledd, init_ledd],
         "random": [init_ledd, init_ledd],
         "qlearning": [init_ledd, init_ledd],
@@ -717,7 +580,7 @@ def simulate_patient_traj(pat_data, policies, P_all, tests, num_states=4, num_ac
     # sum_ledd["const"][1] = init_ledd * pat_data_len
 
     current_ledd = {
-        "policy_iteration": [init_ledd, init_ledd],
+        "PI": [init_ledd, init_ledd],
         "const": [init_ledd, init_ledd],
         "random": [init_ledd, init_ledd],        
         "qlearning": [init_ledd, init_ledd],
@@ -735,7 +598,7 @@ def simulate_patient_traj(pat_data, policies, P_all, tests, num_states=4, num_ac
         for i in range(pat_data_len - 1):
 
             actions = {
-                "policy_iteration": [policies['r'][int(state[0])],
+                "PI": [policies['r'][int(state[0])],
                 #  policies['p'][int(state[1])]
                  ],
                 "const": [initial_action, initial_action],
@@ -798,7 +661,7 @@ def simulate_patient_traj_new_reward(pat_data, policies, P_all, tests, num_state
         "qlearning" is included in `tests`.
     """
     rewards = {
-        "policy_iteration": [0.0, 0.0],
+        "PI": [0.0, 0.0],
         "const": [0.0, 0.0],
         "random": [0.0, 0.0],
         "real": [0.0, 0.0],
@@ -818,7 +681,7 @@ def simulate_patient_traj_new_reward(pat_data, policies, P_all, tests, num_state
         for i in range(pat_data_len - 1):
 
             actions = {
-                "policy_iteration": [policies['r'][state[0]], policies['p'][state[1]]],
+                "PI": [policies['r'][state[0]], policies['p'][state[1]]],
                 "const": [0, 0],
                 "real": [pat_data['action'].iloc[i], pat_data['action'].iloc[i]],
                 "random": [random.choice(range(num_actions)), random.choice(range(num_actions))],
@@ -1040,188 +903,6 @@ def analyze_results(all_runs_rewards, all_runs_ledd, n_runs):
 
         print(f"{i + 1:<5} | {mdp_str:<30} | {ledd_str:<30}")
 
-
-def paired_policy_comparison(all_runs_rewards, all_runs_ledd, policy_a="policy_iteration", policy_b="qlearning",
-                              metric="reward", alpha=0.05):
-    """
-    Paired head-to-head statistical comparison of two policies (default:
-    MDP policy iteration "policy_iteration" vs offline Q-learning "qlearning")
-    across the SAME cross-validation runs.
-
-    Why paired: within run_multiple_validations, every policy in `tests`
-    is evaluated on the identical patient folds within a given run (same
-    shuffle, same train/valid split, same random seed for that run). That
-    means all_runs_rewards[policy_a][metric][i] and
-    all_runs_rewards[policy_b][metric][i] are two measurements on the
-    SAME run i, differing only in which policy generated the actions.
-    A paired test (Wilcoxon signed-rank on the per-run differences,
-    plus a paired t-test for reference) isolates the effect of the policy
-    itself and cancels out run-to-run variation from fold composition,
-    which an unpaired/independent-samples test would not do -- making the
-    paired test both more appropriate and substantially more powerful
-    here.
-
-    Parameters
-    ----------
-    all_runs_rewards, all_runs_ledd : dict
-        Output of run_multiple_validations(); each is
-        {policy: {"reward": [...], "penalty": [...]}} with one entry per run.
-    policy_a, policy_b : str
-        Which two policy keys to compare (must both be present in
-        all_runs_rewards/all_runs_ledd, i.e. both must have been included
-        in `tests` when running validation).
-    metric : str
-        "reward" or "penalty" -- which of the two paired trajectories
-        (see simulate_patient_traj) to compare. Matches the "REWARD"/
-        "PENALTY" split used elsewhere in this module.
-    alpha : float
-        Significance level for the "significant" verdict.
-
-    Returns
-    -------
-    dict with keys:
-        "mdp_reward"  : sub-dict with paired-test results on all_runs_rewards
-        "ledd_reward" : sub-dict with paired-test results on all_runs_ledd
-    Each sub-dict has:
-        "policy_a", "policy_b"      : the two policy names compared
-        "n_runs"                    : number of paired observations
-        "mean_a", "mean_b"          : per-policy means across runs
-        "mean_diff"                 : mean(a - b) across runs (positive = a higher)
-        "wins_a", "wins_b", "ties"  : per-run win/loss/tie counts (a vs b)
-        "wilcoxon_stat", "wilcoxon_p" : Wilcoxon signed-rank statistic/p-value
-                                         (None if all differences are 0 or n_runs < 1)
-        "ttest_stat", "ttest_p"     : paired t-test statistic/p-value (reference only)
-        "cohens_d_paired"           : paired Cohen's d effect size,
-                                       mean_diff / std(differences)
-        "significant"               : bool, whether wilcoxon_p < alpha
-        "verdict"                   : short human-readable summary string
-    """
-    def _compare(data_dict, label):
-        if policy_a not in data_dict or policy_b not in data_dict:
-            raise KeyError(
-                f"Both '{policy_a}' and '{policy_b}' must be in {label} -- "
-                f"make sure both were included in `tests` when running validation. "
-                f"Found: {list(data_dict.keys())}"
-            )
-
-        a_vals = np.asarray(data_dict[policy_a][metric], dtype=float)
-        b_vals = np.asarray(data_dict[policy_b][metric], dtype=float)
-
-        if len(a_vals) != len(b_vals):
-            raise ValueError(
-                f"{label}: '{policy_a}' has {len(a_vals)} runs but '{policy_b}' "
-                f"has {len(b_vals)} runs -- they must come from the same "
-                f"run_multiple_validations() call to be paired."
-            )
-
-        n_runs = len(a_vals)
-        diffs = a_vals - b_vals
-
-        wins_a = int(np.sum(diffs > 0))
-        wins_b = int(np.sum(diffs < 0))
-        ties = int(np.sum(diffs == 0))
-
-        # Wilcoxon signed-rank needs at least one non-zero difference
-        if n_runs > 0 and np.any(diffs != 0):
-            wilcoxon_stat, wilcoxon_p = _scipy_stats.wilcoxon(a_vals, b_vals)
-            wilcoxon_stat, wilcoxon_p = float(wilcoxon_stat), float(wilcoxon_p)
-        else:
-            wilcoxon_stat, wilcoxon_p = None, None
-
-        if n_runs > 1:
-            ttest_stat, ttest_p = _scipy_stats.ttest_rel(a_vals, b_vals)
-            ttest_stat, ttest_p = float(ttest_stat), float(ttest_p)
-        else:
-            ttest_stat, ttest_p = None, None
-
-        diff_std = np.std(diffs, ddof=1) if n_runs > 1 else 0.0
-        cohens_d = float(np.mean(diffs) / diff_std) if diff_std > 0 else 0.0
-
-        significant = (wilcoxon_p is not None) and (wilcoxon_p < alpha)
-
-        mean_diff = float(np.mean(diffs)) if n_runs > 0 else 0.0
-        if not significant:
-            verdict = f"No significant difference between {policy_a} and {policy_b} (p >= {alpha})."
-        elif mean_diff > 0:
-            verdict = f"{policy_a} significantly beats {policy_b} (p < {alpha})."
-        else:
-            verdict = f"{policy_b} significantly beats {policy_a} (p < {alpha})."
-
-        return {
-            "policy_a": policy_a,
-            "policy_b": policy_b,
-            "n_runs": n_runs,
-            "mean_a": float(np.mean(a_vals)) if n_runs > 0 else None,
-            "mean_b": float(np.mean(b_vals)) if n_runs > 0 else None,
-            "mean_diff": mean_diff,
-            "wins_a": wins_a,
-            "wins_b": wins_b,
-            "ties": ties,
-            "wilcoxon_stat": wilcoxon_stat,
-            "wilcoxon_p": wilcoxon_p,
-            "ttest_stat": ttest_stat,
-            "ttest_p": ttest_p,
-            "cohens_d_paired": cohens_d,
-            "significant": significant,
-            "verdict": verdict,
-        }
-
-    return {
-        "mdp_reward": _compare(all_runs_rewards, "all_runs_rewards"),
-        "ledd_reward": _compare(all_runs_ledd, "all_runs_ledd"),
-    }
-
-
-def print_paired_comparison_report(comparison_result, higher_is_better_mdp=True, higher_is_better_ledd=False):
-    """
-    Pretty-print the output of paired_policy_comparison.
-
-    Parameters
-    ----------
-    comparison_result : dict
-        Output of paired_policy_comparison().
-    higher_is_better_mdp : bool
-        Whether a higher MDP-reward value is the better outcome (True by
-        default, matching analyze_results' "Higher is Better" ranking).
-    higher_is_better_ledd : bool
-        Whether a higher LEDD-reward value is the better outcome (False by
-        default, matching analyze_results' "Lower is Better" ranking).
-    """
-    sections = [
-        ("MDP REWARD", comparison_result["mdp_reward"], higher_is_better_mdp),
-        ("LEDD OUTCOME", comparison_result["ledd_reward"], higher_is_better_ledd),
-    ]
-
-    for label, res, higher_is_better in sections:
-        a, b = res["policy_a"], res["policy_b"]
-        print(f"\n{label}: {a} vs {b} (paired across {res['n_runs']} runs)")
-        print("-" * 70)
-        print(f"  mean {a:<12} = {res['mean_a']:.4f}")
-        print(f"  mean {b:<12} = {res['mean_b']:.4f}")
-        print(f"  mean difference ({a} - {b}) = {res['mean_diff']:+.4f}")
-        print(f"  per-run record: {a} better in {res['wins_a']} runs, "
-              f"{b} better in {res['wins_b']} runs, tied in {res['ties']} runs")
-
-        if res["wilcoxon_p"] is not None:
-            print(f"  Wilcoxon signed-rank: stat={res['wilcoxon_stat']:.4f}, p={res['wilcoxon_p']:.4g}")
-        else:
-            print("  Wilcoxon signed-rank: not computed (no variation in paired differences)")
-
-        if res["ttest_p"] is not None:
-            print(f"  Paired t-test (reference): stat={res['ttest_stat']:.4f}, p={res['ttest_p']:.4g}")
-
-        print(f"  Paired Cohen's d: {res['cohens_d_paired']:.3f}")
-
-        if res["significant"]:
-            better_policy = a if (res["mean_diff"] > 0) == higher_is_better else b
-            direction = "higher" if higher_is_better else "lower"
-            print(f"  >> SIGNIFICANT: {better_policy} achieves {direction} (better) {label.lower()} "
-                  f"than the other (p < 0.05).")
-        else:
-            print(f"  >> Not statistically significant -- no evidence either policy "
-                  f"outperforms the other on {label.lower()}.")
-
-
 def plot_results_across_runs(all_runs_rewards, all_runs_ledd, n_runs):
     """
     Create box plots and run-to-run line plots comparing policies across
@@ -1234,13 +915,13 @@ def plot_results_across_runs(all_runs_rewards, all_runs_ledd, n_runs):
 
     policies = list(all_runs_rewards.keys())
 
-    fig, axes = plt.subplots(2, 2, figsize=(14, 10))
+    fig, axes = plt.subplots(1, 2, figsize=(14, 5))
 
     reward_data = [all_runs_rewards[p]["reward"] for p in policies]
-    axes[0, 0].boxplot(reward_data, tick_labels=policies)
-    axes[0, 0].set_title(f'MDP Reward Across {n_runs} Runs')
-    axes[0, 0].set_ylabel('Mean Reward')
-    axes[0, 0].grid(True, alpha=0.3)
+    axes[0].boxplot(reward_data, tick_labels=policies)
+    axes[0].set_title(f'MDP Reward Across {n_runs} Runs')
+    axes[0].set_ylabel('Mean Reward')
+    axes[0].grid(True, alpha=0.3)
 
     # penalty_data = [all_runs_rewards[p]["penalty"] for p in policies]
     # axes[0, 1].boxplot(penalty_data, tick_labels=policies)
@@ -1249,10 +930,10 @@ def plot_results_across_runs(all_runs_rewards, all_runs_ledd, n_runs):
     # axes[0, 1].grid(True, alpha=0.3)
 
     ledd_reward_data = [all_runs_ledd[p]["reward"] for p in policies]
-    axes[1, 0].boxplot(ledd_reward_data, tick_labels=policies)
-    axes[1, 0].set_title(f'LEDD Reward Across {n_runs} Runs')
-    axes[1, 0].set_ylabel('Mean LEDD Reward')
-    axes[1, 0].grid(True, alpha=0.3)
+    axes[1].boxplot(ledd_reward_data, tick_labels=policies)
+    axes[1].set_title(f'LEDD Reward Across {n_runs} Runs')
+    axes[1].set_ylabel('Mean LEDD Reward')
+    axes[1].grid(True, alpha=0.3)
 
     # ledd_penalty_data = [all_runs_ledd[p]["penalty"] for p in policies]
     # axes[1, 1].boxplot(ledd_penalty_data, tick_labels=policies)
